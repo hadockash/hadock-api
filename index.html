@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="si">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Free Fire ID → Name (API mode)</title>
+  <style>
+    :root{--bg:#071122;--card:#0b1a2a;--muted:#9fb6d9}
+    body{font-family:Inter,system-ui,Segoe UI,Roboto,Arial; margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center; background:linear-gradient(180deg,#041024,#071122); color:#e6eef8; padding:20px}
+    .card{width:100%;max-width:680px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:12px;padding:20px;box-shadow:0 10px 40px rgba(2,6,23,0.7)}
+    h1{font-size:18px;margin:0 0 6px}
+    p.lead{margin:0 0 16px;color:var(--muted)}
+    .row{display:flex;gap:8px;align-items:center}
+    input[type="text"]{flex:1;padding:10px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);background:transparent;color:inherit}
+    button{padding:10px 12px;border-radius:8px;border:none;cursor:pointer;font-weight:700;background:linear-gradient(90deg,#2dd4bf,#38bdf8);color:#042024}
+    .result{margin-top:14px;padding:14px;border-radius:10px;background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.03)}
+    .muted{color:var(--muted);font-size:13px}
+    .error{color:#ffb4b4;font-weight:700}
+    .player{display:flex;gap:12px;align-items:center}
+    .avatar{width:64px;height:64px;border-radius:12px;object-fit:cover;background:#071a2a;border:1px solid rgba(255,255,255,0.03)}
+    .meta{display:flex;flex-direction:column}
+    .small{font-size:13px;color:var(--muted)}
+    .copy{margin-left:8px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:transparent;color:inherit;cursor:pointer}
+    footer{margin-top:12px;font-size:13px;color:var(--muted)}
+    pre{white-space:pre-wrap;font-size:13px;color:var(--muted);margin:8px 0 0}
+  </style>
+</head>
+<body>
+  <main class="card" role="main">
+    <h1>Free Fire ID → Name</h1>
+    <p class="lead">ඔබට API එකක් තියෙනවා නම් මෙහෙම දාන්න — නැත්තම් local/mock mode භාවිතා කරන්න. (CORS අවසර ඇතිදැයි server පරීක්ෂා කරන්න)</p>
+
+    <form id="form">
+      <div class="row">
+        <input id="ffid" type="text" placeholder="Free Fire ID උදා: 123456789" required />
+        <button id="go" type="submit">සොයන්න</button>
+        <button id="toggleMode" type="button" class="copy">Mock</button>
+      </div>
+      <div class="row" style="margin-top:8px;gap:6px;align-items:center">
+        <label class="small">API base URL:</label>
+        <input id="apiUrl" type="text" placeholder="https://your-api.example.com/lookup" style="padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.04);flex:1" />
+      </div>
+    </form>
+
+    <div id="output" class="result" style="display:none" aria-live="polite"></div>
+
+    <footer>
+      <div class="muted">Expected API response examples (one of these):</div>
+      <pre>{"id":"123456","name":"PlayerName"}</pre>
+      <pre>{"status":"ok","data":{"id":"123456","name":"PlayerName","avatar":"https://.../avatar.jpg"}}</pre>
+      <div class="muted" style="margin-top:6px">Note: If your API requires auth or different fields, adapt server-side. Browser requests must allow CORS.</div>
+    </footer>
+  </main>
+
+  <script>
+    (function(){
+      // ---------- CONFIG ----------
+      // Default: mock mode. Paste API base URL into the input to enable API mode.
+      const ffidInput = document.getElementById('ffid');
+      const apiUrlInput = document.getElementById('apiUrl');
+      const form = document.getElementById('form');
+      const output = document.getElementById('output');
+      const toggleBtn = document.getElementById('toggleMode');
+      let useMock = true;
+
+      // Mock database (local)
+      const MOCK_DB = {
+        "123456": { id:"123456", name:"Ananda", avatar: "" },
+        "987654": { id:"987654", name:"Suraj", avatar: "" },
+        "555001": { id:"555001", name:"GamerXYZ", avatar: "" }
+      };
+
+      // helper: timeout fetch using AbortController
+      function fetchWithTimeout(url, options = {}, timeout = 8000){
+        const controller = new AbortController();
+        const id = setTimeout(()=> controller.abort(), timeout);
+        return fetch(url, {...options, signal: controller.signal})
+          .finally(()=> clearTimeout(id));
+      }
+
+      function setMode(mock){
+        useMock = !!mock;
+        toggleBtn.textContent = useMock ? 'Mock' : 'API';
+        toggleBtn.classList.toggle('copy', useMock);
+      }
+
+      toggleBtn.addEventListener('click', ()=>{
+        // toggle mode manually
+        setMode(!useMock);
+      });
+
+      form.addEventListener('submit', async (e)=>{
+        e.preventDefault();
+        const id = ffidInput.value.trim();
+        const apiBase = apiUrlInput.value.trim();
+        output.style.display = 'block';
+        output.innerHTML = '<div class="small">සෙවීම සිදුවෙමින්... (browser)</div>';
+
+        if(!id){
+          output.innerHTML = '<div class="error">ID එක ඇතුල් කරන්න.</div>';
+          return;
+        }
+
+        // If user provided API URL, switch to API mode automatically
+        if(apiBase) setMode(false);
+
+        try{
+          let result = null;
+          if(useMock){
+            // mock lookup (fast)
+            if(MOCK_DB[id]) result = { found: true, record: MOCK_DB[id], source: 'mock' };
+            else result = { found: false, source: 'mock' };
+          } else {
+            // Attempt two common URL shapes:
+            // 1) GET `${apiBase}?id=${id}`
+            // 2) GET `${apiBase.replace(/\/$/,'')}/${id}`
+            const candidates = [
+              `${apiBase}${apiBase.includes('?') ? '&' : '?'}id=${encodeURIComponent(id)}`,
+              `${apiBase.replace(/\/$/,'')}/${encodeURIComponent(id)}`
+            ];
+            let lastErr = null;
+            for(const url of candidates){
+              try{
+                const resp = await fetchWithTimeout(url, { method: 'GET', headers: { 'Accept': 'application/json' } }, 9000);
+                if(!resp.ok){
+                  lastErr = new Error('API responded ' + resp.status + ' ' + resp.statusText);
+                  continue;
+                }
+                const data = await resp.json();
+                // Normalize many possible formats:
+                // - { id, name, avatar? }
+                // - { status:'ok', data:{ id, name, avatar } }
+                // - { name: "..." } or { playerName: "..." }
+                let rec = null;
+                if(data){
+                  if(data.data && (data.data.name || data.data.playerName || data.data.nickname || data.data.id)){
+                    rec = data.data;
+                  } else if(data.name || data.playerName || data.nickname || data.id){
+                    rec = data;
+                  } else if(data[id]){
+                    rec = { id, name: data[id] };
+                  } else {
+                    // unknown shape - keep raw
+                    rec = data;
+                  }
+                }
+                // decide found vs not
+                const found = !!(rec && (rec.name || rec.playerName || rec.nickname));
+                result = { found, record: rec, raw: data, source: url };
+                break; // stop trying candidates
+              }catch(err){
+                lastErr = err;
+                // try next candidate
+              }
+            }
+            if(!result) throw lastErr || new Error('API lookup failed.');
+          }
+
+          // show result
+          if(result.found){
+            const rec = result.record;
+            const displayName = rec.name || rec.playerName || rec.nickname || '(no name field)';
+            const avatar = rec.avatar || rec.image || rec.avatarUrl || '';
+            output.innerHTML = `
+              <div class="player">
+                ${avatar ? `<img class="avatar" src="${escapeHtml(avatar)}" alt="avatar" onerror="this.style.display='none'">` : `<div class="avatar" style="display:flex;align-items:center;justify-content:center;color:var(--muted)">N/A</div>`}
+                <div class="meta">
+                  <div style="font-weight:800;font-size:16px">${escapeHtml(displayName)}</div>
+                  <div class="small">ID: ${escapeHtml(rec.id || id)} • Source: ${escapeHtml(result.source || result.source || (useMock ? 'mock' : apiBase))}</div>
+                  <div style="margin-top:8px"><button id="copyBtn" class="copy">Copy name</button></div>
+                </div>
+              </div>
+              <pre style="margin-top:8px">${escapeHtml(JSON.stringify(result.raw || result.record, null, 2))}</pre>
+            `;
+            document.getElementById('copyBtn').addEventListener('click', ()=> {
+              navigator.clipboard?.writeText(displayName).then(()=> alert('Name copied')).catch(()=> alert('Copy failed'));
+            });
+          } else {
+            output.innerHTML = `<div class="error">නෑ — නම හමුවෙන්නේ නැහැ.</div>
+                                <div class="small" style="margin-top:8px">Details: <pre>${escapeHtml(JSON.stringify(result.raw || result, null, 2))}</pre></div>`;
+          }
+        }catch(err){
+          const msg = err && err.name === 'AbortError' ? 'Request timeout.' : (err && err.message ? err.message : String(err));
+          output.innerHTML = `<div class="error">දෝෂයක් — ${escapeHtml(msg)}</div>`;
+        }
+      });
+
+      // small escape
+      function escapeHtml(s){
+        return String(s).replace(/[&<>"'`]/g, (m)=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;','`':'&#96;'}[m]));
+      }
+
+      // init
+      setMode(true);
+      // optional: prefill example API (comment out in production)
+      // apiUrlInput.value = "https://your-api.example.com/lookup";
+    })();
+  </script>
+</body>
+    </html>
